@@ -1,623 +1,170 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  Bell,
-  BookOpen,
-  ChartNoAxesCombined,
-  Check,
-  ChevronDown,
-  CircleHelp,
-  ClipboardList,
-  LayoutDashboard,
-  Menu,
-  MessageSquare,
-  Search,
-  Settings2,
-  ShieldCheck,
-  Sparkles,
-  X,
+  BookOpen, CalendarDays, ChartNoAxesColumnIncreasing, ClipboardList, History,
+  LayoutDashboard, Menu, MessagesSquare, Settings, ShieldCheck, X,
 } from "lucide-react";
-import { Brand } from "./components";
-import { allQuestions, dateKey, initialWorkspace, makePlan } from "./data";
-import { loadLocal, localFeedback, persist, request } from "./api";
-import Dashboard from "./Dashboard";
-import { PlanView, ProgressView, QuestionBank } from "./Views";
-import Practice from "./Practice";
-import Onboarding from "./Onboarding";
-import type {
-  Page,
-  Profile,
-  Question,
-  Session,
-  Task,
-  Workspace,
-} from "./types";
+import { demoWorkspace, learning } from "./learningApi";
+import { Brand, EmptyState, Status } from "./LearningUI";
+import type { Bank, Interview, Page, Start, Task, Workspace } from "./learningTypes";
+import { Dashboard, QuestionBank } from "./WorkspaceHome";
+import ProfileFlow from "./ProfileFlow";
+import Assessment from "./Assessment";
+import { InterviewRoom, PracticeSetup } from "./InterviewFlow";
+import { ActivityPage, PlanPage } from "./PlanFlow";
+import { FeedbackPage, HistoryPage, ProgressPage } from "./FeedbackFlow";
+import "./learning.css";
 
-const navigation = [
-  { name: "Overview", icon: LayoutDashboard },
-  { name: "My prep plan", icon: ClipboardList },
-  { name: "Practice room", icon: MessageSquare },
-  { name: "Question bank", icon: BookOpen },
-  { name: "My progress", icon: ChartNoAxesCombined },
+const nav = [
+  { page: "dashboard", label: "Dashboard", icon: LayoutDashboard },
+  { page: "plan", label: "Preparation plan", icon: CalendarDays },
+  { page: "practice", label: "Practice interviews", icon: MessagesSquare },
+  { page: "progress", label: "Progress", icon: ChartNoAxesColumnIncreasing },
+  { page: "history", label: "Interview history", icon: History },
+  { page: "bank", label: "Question bank", icon: BookOpen },
 ] as const;
-const getPage = (): Page =>
-  navigation.find(
-    (n) =>
-      n.name.toLowerCase().replaceAll(" ", "-") ===
-      window.location.hash.slice(1),
-  )?.name || "Overview";
+
+function currentRoute() {
+  return window.location.hash.slice(1) || "dashboard";
+}
 
 export default function App() {
-  const [data, setData] = useState<Workspace>(loadLocal);
-  const [remote, setRemote] = useState(false);
-  const [provider, setProvider] = useState("demo");
-  const [ready, setReady] = useState(false);
-  const [page, setPage] = useState<Page>(getPage);
-  const [setup, setSetup] = useState(false);
-  const [guide, setGuide] = useState(false);
-  const [notifications, setNotifications] = useState(false);
+  const [data, setData] = useState<Workspace | null>(null);
+  const [bank, setBank] = useState<Bank | null>(null);
+  const [route, setRoute] = useState(currentRoute);
+  const [error, setError] = useState("");
+  const [bankError, setBankError] = useState("");
+  const [attempt, reload] = useState(0);
+  const [bankAttempt, retryBank] = useState(0);
   const [mobile, setMobile] = useState(false);
-  const [search, setSearch] = useState("");
-  const [toast, setToast] = useState("");
-  const [practice, setPractice] = useState({
-    id: "tell-me",
-    task: undefined as string | undefined,
-    assessment: false,
-    key: 0,
-  });
-  const content = useRef<HTMLElement>(null);
+  const main = useRef<HTMLElement>(null);
+  const workspaceRequest = useRef<{ attempt: number; value: Promise<Workspace> } | null>(null);
+
+  function save(updated: Workspace) {
+    setData(current => current && current.version > updated.version ? current : updated);
+  }
+
   useEffect(() => {
-    let mounted = true;
-    request<Workspace & { provider: string }>("/workspace")
-      .then((value) => {
-        if (mounted) {
-          setData(value);
-          setRemote(true);
-          setProvider(value.provider);
-          setReady(true);
-        }
-      })
-      .catch(() => {
-        if (mounted) setReady(true);
-      });
-    return () => {
-      mounted = false;
-    };
+    const sync = () => { setRoute(currentRoute()); setMobile(false); };
+    window.addEventListener("hashchange", sync);
+    return () => window.removeEventListener("hashchange", sync);
   }, []);
   useEffect(() => {
-    if (ready && !remote) persist(data);
-  }, [data, ready, remote]);
-  useEffect(() => {
-    if (!toast) return;
-    const timer = setTimeout(() => setToast(""), 5500);
-    return () => clearTimeout(timer);
-  }, [toast]);
-  useEffect(() => {
-    const fn = () => setPage(getPage());
-    window.addEventListener("hashchange", fn);
-    return () => window.removeEventListener("hashchange", fn);
-  }, []);
-  useEffect(() => {
-    const modal = document.querySelector<HTMLElement>('[role="dialog"]');
-    if (!modal) return;
-    const previous = document.activeElement as HTMLElement;
-    const selector =
-      "button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], summary";
-    const first = modal.querySelector<HTMLElement>(selector);
-    first?.focus();
-    function trap(event: KeyboardEvent) {
-      if (event.key === "Escape") {
-        setSetup(false);
-        setGuide(false);
-        return;
-      }
-      if (event.key !== "Tab") return;
-      const items = [...modal!.querySelectorAll<HTMLElement>(selector)].filter(
-        (item) => item.offsetParent !== null,
-      );
-      if (!items.length) return;
-      const current = items.indexOf(document.activeElement as HTMLElement);
-      if (event.shiftKey && current <= 0) {
-        event.preventDefault();
-        items[items.length - 1].focus();
-      } else if (!event.shiftKey && current === items.length - 1) {
-        event.preventDefault();
-        items[0].focus();
-      }
+    let live = true;
+    if (workspaceRequest.current?.attempt !== attempt) {
+      workspaceRequest.current = { attempt, value: learning<Workspace>() };
     }
-    document.addEventListener("keydown", trap);
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    return () => {
-      document.removeEventListener("keydown", trap);
-      document.body.style.overflow = previousOverflow;
-      previous?.focus();
-    };
-  }, [setup, guide]);
-  function navigate(next: Page) {
-    setPage(next);
-    window.location.hash = next.toLowerCase().replaceAll(" ", "-");
+    workspaceRequest.current.value.then(result => { if (live) save(result); })
+      .catch(cause => { if (live) setError(cause.message); });
+    return () => { live = false; };
+  }, [attempt]);
+  const ready = data !== null;
+  useEffect(() => {
+    if (!ready) return;
+    let live = true;
+    learning<Bank>("/bank").then(result => { if (live) setBank(result); })
+      .catch(cause => { if (live) setBankError(cause.message); });
+    return () => { live = false; };
+  }, [ready, bankAttempt]);
+
+  function navigate(path: string) {
+    window.location.hash = path;
+    setRoute(path);
     setMobile(false);
-    setNotifications(false);
-    window.scrollTo(0, 0);
-    content.current?.focus({ preventScroll: true });
+    window.scrollTo({ top: 0 });
+    requestAnimationFrame(() => { if (main.current && !main.current.contains(document.activeElement)) main.current.focus(); });
   }
-  function start(id = "tell-me", task?: string, assessment = false) {
-    setPractice({ id, task, assessment, key: Date.now() });
-    navigate("Practice room");
+
+  async function begin(start: Start) {
+    const result = await learning<{ workspace: Workspace; session: Interview }>("/interviews", "POST", start);
+    save(result.workspace);
+    navigate("interview/" + result.session.id);
   }
-  const commit = (next: Workspace) => setData(next);
-  async function toggleTask(task: Task) {
-    try {
-      commit(
-        remote
-          ? await request<Workspace>(`/tasks/${task.id}`, "PATCH", {
-              completed: !task.completed,
-            })
-          : {
-              ...data,
-              tasks: data.tasks.map((t) =>
-                t.id === task.id ? { ...t, completed: !t.completed } : t,
-              ),
-            },
-      );
-    } catch (error) {
-      setToast((error as Error).message);
-    }
+
+  const openInterview = (id: string) => navigate("interview/" + id);
+  const openTask = (task: Task) => navigate("activity/" + task.id);
+  const openProfile = () => navigate("profile");
+  const openAssessment = () => navigate("assessment");
+  function updateInterview(session: Interview) {
+    setData(previous => previous ? { ...previous, interviews: previous.interviews.map(item =>
+      item.id === session.id ? session : item) } : previous);
   }
-  async function saveQuestion(id: string) {
-    try {
-      commit(
-        remote
-          ? await request<Workspace>(`/saved/${id}`, "POST")
-          : {
-              ...data,
-              saved_questions: data.saved_questions.includes(id)
-                ? data.saved_questions.filter((q) => q !== id)
-                : [...data.saved_questions, id],
-            },
-      );
-    } catch (error) {
-      setToast((error as Error).message);
-    }
-  }
-  async function saveProfile(profile: Profile) {
-    const next = remote
-      ? await request<Workspace>("/profile", "PUT", profile)
-      : {
-          ...data,
-          profile,
-          onboarded: true,
-          tasks: makePlan(profile, data.skills),
-        };
-    commit(next);
-    setSetup(false);
-    setToast("Your plan is ready. Let’s take it one day at a time.");
-  }
-  async function submitAnswer(
-    id: string,
-    answer: string,
-    duration: number,
-    task?: string,
-    assessment = false,
-    parent?: string,
-  ): Promise<Session> {
-    if (remote) {
-      const result = await request<{ session: Session; workspace: Workspace }>(
-        "/answers",
-        "POST",
-        {
-          question_id: id,
-          answer,
-          duration_seconds: duration,
-          task_id: task,
-          assessment,
-          parent_session_id: parent,
-        },
-      );
-      commit(result.workspace);
-      return result.session;
-    }
-    const questions = allQuestions(data);
-    const session: Session = {
-      id: crypto.randomUUID(),
-      question_id: id,
-      question: parent
-        ? data.sessions.find((s) => s.id === parent)?.feedback.follow_up ||
-          questions.find((q) => q.id === id)!.title
-        : questions.find((q) => q.id === id)!.title,
-      skill: questions.find((q) => q.id === id)!.skill,
-      answer,
-      duration_seconds: duration,
-      created_at: new Date().toISOString(),
-      feedback: localFeedback(answer),
-      assessment,
-    };
-    commit({
-      ...data,
-      sessions: [session, ...data.sessions],
-      tasks: data.tasks.map((t) =>
-        t.id === task && t.question_id === id ? { ...t, completed: true } : t,
-      ),
-    });
-    return session;
-  }
-  async function reviewSkill(skill: string, level: string) {
-    try {
-      let next: Workspace;
-      if (remote)
-        next = await request<Workspace>("/skills/review", "POST", {
-          skill,
-          level,
-        });
-      else {
-        const focus = [...data.profile.focus];
-        if (level === "Getting started" && !focus.includes(skill))
-          focus.push(skill);
-        if (
-          level === "Feeling confident" &&
-          focus.includes(skill) &&
-          focus.length > 1
-        )
-          focus.splice(focus.indexOf(skill), 1);
-        const profile = { ...data.profile, focus };
-        const preserved = data.tasks.filter(
-          (t) => t.date <= dateKey() || t.completed,
-        );
-        const dates = new Set(preserved.map((t) => t.date));
-        next = {
-          ...data,
-          profile,
-          skills: data.skills.map((s) =>
-            s.name === skill ? { ...s, review: level } : s,
-          ),
-          tasks: [
-            ...preserved,
-            ...makePlan(profile, data.skills).filter(
-              (t) => t.date > dateKey() && !dates.has(t.date),
-            ),
-          ],
-        };
-      }
-      commit(next);
-      setToast("Your perspective is saved and future tasks have been updated.");
-    } catch (error) {
-      setToast((error as Error).message);
-    }
-  }
-  async function reset() {
-    commit(
-      remote
-        ? await request<Workspace>("/workspace", "DELETE")
-        : initialWorkspace(),
-    );
-    setSetup(false);
-    navigate("Overview");
-    setToast("Your workspace has been reset. A fresh start.");
-  }
-  async function generateQuestion() {
-    const result = await request<{ question: Question; workspace: Workspace }>(
-      "/questions/generate",
-      "POST",
-    );
-    commit(result.workspace);
-    start(result.question.id);
-  }
-  const outstanding = data.tasks.filter(
-    (t) => t.date === dateKey() && !t.completed,
-  ).length;
-  return (
-    <div className="app-shell">
-      {mobile && (
-        <div className="sidebar-backdrop" onClick={() => setMobile(false)} />
-      )}
-      <aside className={`sidebar ${mobile ? "mobile-open" : ""}`}>
-        <button
-          className="brand-button"
-          onClick={() => navigate("Overview")}
-          aria-label="Prepwise overview"
-        >
-          <Brand />
-        </button>
-        <button
-          className="sidebar-close icon-button"
-          onClick={() => setMobile(false)}
-          aria-label="Close navigation"
-        >
-          <X size={20} />
-        </button>
-        <div className="workspace-label">YOUR WORKSPACE</div>
-        <nav aria-label="Main navigation">
-          {navigation.map(({ name, icon: Icon }) => (
-            <button
-              key={name}
-              className={`nav-item ${page === name ? "active" : ""}`}
-              onClick={() => navigate(name)}
-              aria-current={page === name ? "page" : undefined}
-            >
-              <Icon size={19} />
-              <span>{name}</span>
-              {name === "My prep plan" && (
-                <span className="nav-count">{outstanding}</span>
-              )}
-              {name === "Practice room" && <span className="nav-spark">✦</span>}
-            </button>
-          ))}
-        </nav>
-        <div className="sidebar-bottom">
-          <div className="sidebar-note">
-            <span className="note-spark">✦</span>
-            <h3>
-              A little better.
-              <br />
-              Every single day.
-            </h3>
-            <p>
-              Big opportunities start
-              <br />
-              with small steps.
-            </p>
-            <button onClick={() => setGuide(true)}>
-              You’ve got this <span>♡</span>
-            </button>
-          </div>
-          <button className="nav-item" onClick={() => setGuide(true)}>
-            <CircleHelp size={18} />
-            <span>Help & resources</span>
-          </button>
-          <div className="sidebar-divider" />
-          <button className="profile-button" onClick={() => setSetup(true)}>
-            <span className="avatar">
-              {data.profile.name.charAt(0).toUpperCase()}
-            </span>
-            <span>
-              <strong>{data.profile.name}</strong>
-              <small>Your personal workspace</small>
-            </span>
-            <Settings2 size={16} />
-          </button>
-        </div>
-      </aside>
-      <div className="main-shell">
-        <header className="topbar">
-          <div className="breadcrumb">
-            <button
-              className="mobile-menu icon-button"
-              onClick={() => setMobile(true)}
-              aria-label="Open navigation"
-            >
-              <Menu size={22} />
-            </button>
-            <span>My workspace</span>
-            <span className="breadcrumb-slash">/</span>
-            <strong>{page}</strong>
-          </div>
-          <div className="topbar-actions">
-            <form
-              className="global-search"
-              onSubmit={(e) => {
-                e.preventDefault();
-                navigate("Question bank");
-              }}
-            >
-              <Search size={16} />
-              <input
-                aria-label="Search practice questions"
-                placeholder="Search anything…"
-                value={search}
-                onChange={(e) => {
-                  setSearch(e.target.value);
-                  if (e.target.value) navigate("Question bank");
-                }}
-              />
-              <kbd>⌕</kbd>
-            </form>
-            <div className="notification-wrap">
-              <button
-                className={`icon-button notification-button ${notifications ? "selected" : ""}`}
-                aria-label="Notifications"
-                aria-expanded={notifications}
-                onClick={() => setNotifications(!notifications)}
-              >
-                <Bell size={19} />
-                {outstanding > 0 && <span />}
-              </button>
-              {notifications && (
-                <div className="notification-popover">
-                  <h3>A little nudge</h3>
-                  <p>
-                    {outstanding
-                      ? `${outstanding} practice tasks are waiting for you today. There’s no need to do them all at once.`
-                      : "You’re all caught up for today. Make a little time to reflect."}
-                  </p>
-                  <button
-                    className="button primary small"
-                    onClick={() => navigate("My prep plan")}
-                  >
-                    See today’s plan
-                  </button>
-                </div>
-              )}
-            </div>
-            <button
-              className="header-avatar"
-              onClick={() => setSetup(true)}
-              aria-label="Edit your profile"
-            >
-              {data.profile.name.charAt(0).toUpperCase()}
-            </button>
-          </div>
-        </header>
-        <main ref={content} tabIndex={-1} className="main-content">
-          {!ready ? (
-            <div className="loading-strip">
-              <span className="spinner" /> Opening your workspace…
-            </div>
-          ) : !data.onboarded ? (
-            <div className="setup-banner">
-              <span>
-                <Sparkles size={15} /> A starting point, made for you. Add your
-                interview details for a personalised plan.
-              </span>
-              <button onClick={() => setSetup(true)}>
-                Make it mine <ChevronDown size={14} />
-              </button>
-            </div>
-          ) : null}
-          {page === "Overview" && (
-            <Dashboard
-              data={data}
-              navigate={navigate}
-              onSetup={() => setSetup(true)}
-              onStart={start}
-              onToggle={toggleTask}
-              onGuide={() => setGuide(true)}
-            />
-          )}
-          {page === "My prep plan" && (
-            <PlanView
-              data={data}
-              onStart={start}
-              onToggle={toggleTask}
-              onSetup={() => setSetup(true)}
-            />
-          )}
-          {page === "Question bank" && (
-            <QuestionBank
-              data={data}
-              search={search}
-              setSearch={setSearch}
-              onStart={start}
-              onSave={saveQuestion}
-              onGenerate={generateQuestion}
-              canGenerate={
-                remote && provider !== "demo" && data.profile.consent_ai
-              }
-            />
-          )}
-          {page === "Practice room" && (
-            <Practice
-              key={practice.key}
-              questionId={practice.id}
-              taskId={practice.task}
-              assessment={practice.assessment}
-              data={data}
-              remote={remote}
-              provider={provider}
-              onSubmit={submitAnswer}
-              onNext={start}
-              onSetup={() => setSetup(true)}
-              onBank={() => navigate("Question bank")}
-            />
-          )}
-          {page === "My progress" && (
-            <ProgressView data={data} onStart={start} onReview={reviewSkill} />
-          )}
-          <footer className="app-footer">
-            <span>
-              <ShieldCheck size={13} />
-              {remote
-                ? "Connected workspace · Progress saved on this server"
-                : "Browser demo · Progress saved on this device"}
-            </span>
-            <span>Thoughtful practice. Lasting confidence.</span>
-          </footer>
-        </main>
+
+  if (!data) return <div className="startup-screen">
+    <Brand />
+    {error ? <EmptyState title="Your workspace couldn’t open" text="Start the Prepwise backend and try again.">
+      <Status busy="" error={error} /><button className="learn-button primary" onClick={() => { setError(""); reload(attempt + 1); }}>Try again</button>
+    </EmptyState> : <Status busy="Opening your workspace…" error="" />}
+  </div>;
+
+  const [path, recordId] = route.split("/");
+  const interview = path === "interview" ? data.interviews.find(item => item.id === recordId) : undefined;
+  const active = interview && interview.status !== "completed";
+  if (active) return <InterviewRoom key={interview.id} data={data} session={interview} update={updateInterview} save={save}
+    leave={() => navigate(interview.mode === "diagnostic" ? "assessment" : "practice")}
+    report={() => { window.scrollTo({ top: 0 }); }} />;
+
+  const activity = path === "activity" ? data.tasks.find(item => item.id === recordId) : undefined;
+  const page = (path === "activity" ? "plan" : path === "interview" ? interview?.mode === "diagnostic" ? "assessment" : "history" : path) as Page;
+  const title = nav.find(item => item.page === page)?.label ?? (page === "profile" ? "Profile & settings" : "Initial assessment");
+  const initial = !data.generated;
+  return <div className="learning-app" onKeyDown={e => { if (e.key === "Escape") setMobile(false); }}>
+    <a className="skip-link" href="#main-content" onClick={e => { e.preventDefault(); main.current?.focus(); }}>Skip to content</a>
+    {mobile && <button type="button" className="menu-backdrop" aria-label="Close navigation" onClick={() => setMobile(false)} />}
+    <aside className={mobile ? "learning-sidebar open" : "learning-sidebar"}>
+      <button className="brand-home" onClick={() => navigate("dashboard")} aria-label="Prepwise dashboard"><Brand /></button>
+      <button className="icon-action mobile-close" aria-label="Close sidebar" onClick={() => setMobile(false)}><X size={20} /></button>
+      <nav aria-label="Main navigation">
+        {nav.map(({ page: destination, label, icon: Icon }) => <button key={destination}
+          className={page === destination ? "learn-nav selected" : "learn-nav"} aria-current={page === destination ? "page" : undefined}
+          onClick={() => navigate(destination)}><Icon size={19} /><span>{label}</span></button>)}
+        {initial && <button className={page === "assessment" ? "learn-nav selected" : "learn-nav"} aria-current={page === "assessment" ? "page" : undefined}
+          onClick={openAssessment}><ClipboardList size={19} /><span>Initial assessment</span></button>}
+      </nav>
+      <div className="sidebar-settings">
+        <button className={page === "profile" ? "learn-nav selected" : "learn-nav"} aria-current={page === "profile" ? "page" : undefined}
+          onClick={openProfile}><Settings size={19} /><span>Profile & settings</span></button>
+        <div className="workspace-user"><span className="learning-avatar">{data.candidate.name.charAt(0).toUpperCase()}</span>
+          <div><strong>{data.confirmed || data.synthetic ? data.candidate.name : "Your workspace"}</strong>
+            <small>{data.synthetic ? "Study scenario" : "Personal workspace"}</small></div></div>
       </div>
-      {setup && (
-        <Onboarding
-          profile={data.profile}
-          remote={remote}
-          onClose={() => setSetup(false)}
-          onSave={saveProfile}
-          onReset={reset}
-        />
-      )}
-      {guide && (
-        <div className="modal-backdrop" onClick={() => setGuide(false)}>
-          <section
-            className="modal guide-modal"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="guide-title"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <button
-              className="modal-close icon-button"
-              onClick={() => setGuide(false)}
-              aria-label="Close guide"
-            >
-              <X size={20} />
-            </button>
-            <span className="large-icon">
-              <BookOpen size={26} />
-            </span>
-            <div className="eyebrow">A FRAMEWORK, NOT A SCRIPT</div>
-            <h2 id="guide-title">Give your story a little structure.</h2>
-            <p>
-              The STAR method helps you explain a real experience clearly. Aim
-              for a short setup and spend most of your time on your actions.
-            </p>
-            <div className="star-grid">
-              {[
-                [
-                  "S",
-                  "Situation",
-                  "What was happening? Set the scene in one or two sentences.",
-                ],
-                [
-                  "T",
-                  "Task",
-                  "What needed to happen, and what was your responsibility?",
-                ],
-                [
-                  "A",
-                  "Action",
-                  "What did you personally do? Explain a decision and why you made it.",
-                ],
-                [
-                  "R",
-                  "Result",
-                  "What changed? Share a real outcome and something you learned.",
-                ],
-              ].map(([letter, title, text]) => (
-                <div key={letter}>
-                  <span>{letter}</span>
-                  <div>
-                    <h3>{title}</h3>
-                    <p>{text}</p>
-                  </div>
-                </div>
-              ))}
-            </div>
-            <div className="gentle-note">
-              <Sparkles size={17} />A pause is a chance to think. Your story
-              doesn’t have to sound memorised.
-            </div>
-            <button
-              className="button primary full"
-              onClick={() => {
-                setGuide(false);
-                start("team-conflict");
-              }}
-            >
-              Put it into practice
-            </button>
-          </section>
-        </div>
-      )}
-      {toast && (
-        <div className="toast" role="status">
-          <Check size={18} />
-          <span>{toast}</span>
-          <button
-            className="icon-button"
-            onClick={() => setToast("")}
-            aria-label="Dismiss notification"
-          >
-            <X size={15} />
-          </button>
-        </div>
-      )}
+    </aside>
+    <div className="learning-main">
+      <header className="learning-topbar">
+        <div><button className="icon-action menu-toggle" aria-label="Open navigation" aria-expanded={mobile} onClick={() => setMobile(!mobile)}><Menu size={21} /></button>
+          <span className="breadcrumb-root">Workspace <span>/</span> </span><strong>{title}</strong></div>
+        <a className="learn-button quiet workspace-switch" href={demoWorkspace ? "/#dashboard" : "/?demo=1#dashboard"}>
+          {demoWorkspace ? "Personal workspace" : "Try synthetic demo"}
+        </a>
+      </header>
+      <main id="main-content" className="learning-content" ref={main} tabIndex={-1}>
+        {data.synthetic ? <div className="mode-strip"><strong>Synthetic demo</strong>
+          <span>Fictional documents and example scores. Progress is saved in this separate workspace.</span></div> :
+          <div className="mode-strip private"><ShieldCheck size={16} />
+            <strong>{data.candidate.consent_ai ? "AI-assisted practice" : "Private practice"}</strong>
+            <span>{data.candidate.consent_ai ? "External text processing is enabled for this workspace." :
+              "Uses local guides and saves your progress on this server."}</span></div>}
+        {path === "dashboard" && <Dashboard data={data} save={save} navigate={navigate} openTask={openTask} openInterview={openInterview} />}
+        {path === "profile" && <ProfileFlow data={data} save={save} next={() => navigate(data.confirmed ? "dashboard" : "assessment")} />}
+        {path === "assessment" && <Assessment data={data} save={save} begin={begin} open={openInterview} profile={openProfile} />}
+        {path === "plan" && <PlanPage data={data} save={save} open={openTask} assessment={openAssessment} />}
+        {path === "practice" && <PracticeSetup data={data} begin={begin} open={openInterview} profile={openProfile} />}
+        {path === "progress" && <ProgressPage data={data} save={save} />}
+        {path === "history" && <HistoryPage data={data} save={save} open={openInterview} practice={() => navigate("practice")} />}
+        {path === "bank" && (bankError ? <EmptyState title="Question bank unavailable" text={bankError}>
+          <button className="learn-button primary" onClick={() => { setBankError(""); retryBank(bankAttempt + 1); }}>Retry question bank</button>
+        </EmptyState> : <QuestionBank data={data} bank={bank} begin={begin} />)}
+        {path === "interview" && (interview ? <FeedbackPage key={interview.id} data={data} session={interview} save={save}
+          leave={() => navigate(interview.mode === "diagnostic" ? "assessment" : "history")} viewPlan={() => navigate("plan")} retry={openAssessment} /> :
+          <EmptyState title="Interview unavailable" text="This interview may have been removed from your workspace.">
+            <button className="learn-button secondary" onClick={() => navigate("history")}>View interview history</button></EmptyState>)}
+        {path === "activity" && (activity ? <ActivityPage key={activity.id} task={activity} data={data}
+          question={bank?.questions.find(question => question.id === activity.question_id)} save={save}
+          begin={begin} leave={() => navigate("plan")} feedback={openInterview} /> :
+          <EmptyState title="Activity unavailable" text="It may have been removed or replaced in your plan.">
+            <button className="learn-button secondary" onClick={() => navigate("plan")}>Open preparation plan</button></EmptyState>)}
+        {!["dashboard", "profile", "assessment", "plan", "practice", "progress", "history", "bank", "interview", "activity"].includes(path) &&
+          <EmptyState title="Page unavailable" text="Return to your workspace to continue."><button className="learn-button primary" onClick={() => navigate("dashboard")}>Open dashboard</button></EmptyState>}
+      </main>
     </div>
-  );
+  </div>;
 }

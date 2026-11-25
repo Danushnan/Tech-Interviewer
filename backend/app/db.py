@@ -6,6 +6,7 @@ from urllib.parse import unquote, urlparse
 
 import pymysql
 
+from .bank import QUESTIONS, SKILLS
 from .config import get_settings
 
 
@@ -43,6 +44,19 @@ def initialise():
         cursor = conn.cursor()
         payload_type = 'LONGTEXT' if mysql else 'TEXT'
         cursor.execute(f'CREATE TABLE IF NOT EXISTS workspaces (id VARCHAR(64) PRIMARY KEY, payload {payload_type} NOT NULL)')
+        for table, records in (('skills_bank', SKILLS), ('questions_bank', QUESTIONS)):
+            cursor.execute(f'CREATE TABLE IF NOT EXISTS {table} (id VARCHAR(64) PRIMARY KEY, payload {payload_type} NOT NULL)')
+            marker = '%s' if mysql else '?'
+            insert = 'INSERT IGNORE' if mysql else 'INSERT OR IGNORE'
+            cursor.executemany(f'{insert} INTO {table} (id, payload) VALUES ({marker}, {marker})',
+                               [(key, json.dumps(record)) for key, record in records.items()])
+
+
+def read_questions():
+    with connection() as (conn, _):
+        cursor = conn.cursor()
+        cursor.execute('SELECT id, payload FROM questions_bank ORDER BY id')
+        return {row['id']: json.loads(row['payload']) for row in cursor.fetchall()}
 
 
 def read_workspace(workspace_id: str):

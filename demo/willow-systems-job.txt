@@ -1,0 +1,4 @@
+Graduate Software Engineer · Willow Systems (fictional)
+Requirement: Explain technical decisions clearly to teammates.
+Requirement: Write automated tests for APIs and reason about SQL data integrity.
+Responsibility: Collaborate with a small delivery team to implement and review changes.

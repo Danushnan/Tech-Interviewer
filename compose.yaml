@@ -22,6 +22,9 @@ services:
       LLM_PROVIDER: ${LLM_PROVIDER:-demo}
       LLM_API_KEY: ${LLM_API_KEY:-}
       LLM_MODEL: ${LLM_MODEL:-}
+      LLM_TIMEOUT_SECONDS: ${LLM_TIMEOUT_SECONDS:-45}
+      LLM_ATTEMPTS: ${LLM_ATTEMPTS:-2}
+      PRACTICE_BENCHMARK: ${PRACTICE_BENCHMARK:-70}
       ALLOWED_ORIGINS: http://localhost:8080
     depends_on:
       mysql:

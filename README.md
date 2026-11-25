@@ -1,10 +1,10 @@
 # Prepwise
 
-A calmer place for students and graduates to prepare for technology interviews. Built with **React + TypeScript, Tailwind CSS, FastAPI, MySQL, parameterised raw SQL, and OpenAI / OpenRouter**.
+Prepwise helps students and recent graduates prepare for technology interviews. Confirm your experience and interview target, complete a short diagnostic, review a preparation plan, and practise interviewing. Your answers inform subsequent recommendations, which you can edit, approve or dismiss.
 
-## Run locally
+## Start locally
 
-Python 3.12+ and Node.js 22+ are required. From the repository root:
+Use Python 3.12 or newer and Node.js 22 or newer. Run these commands from the repository root in PowerShell.
 
 ```powershell
 python -m venv .venv
@@ -13,7 +13,7 @@ Copy-Item .env.example .env
 .venv\Scripts\python -m uvicorn backend.app.main:app --reload
 ```
 
-In a second terminal:
+Start Vite in a second terminal.
 
 ```powershell
 cd frontend
@@ -21,72 +21,78 @@ npm ci
 npm run dev
 ```
 
-Open [Prepwise locally](http://127.0.0.1:5173). The dev server proxies `/api` to FastAPI on port 8000. [Interactive API documentation](http://127.0.0.1:8000/docs) is available while the backend runs.
+Open [Prepwise](http://127.0.0.1:5173). Vite proxies API requests to FastAPI at port 8000. API documentation is available at [the local OpenAPI page](http://127.0.0.1:8000/docs). On macOS or Linux, use `.venv/bin/python` and `cp .env.example .env`.
 
-The default SQLite database makes the application runnable without a separate service. It uses the same parameterised repository as MySQL. With no backend, the web interface offers an explicitly labelled browser demo using local storage. API errors during a connected session are reported rather than silently switching databases.
+The server creates its local SQLite file and seeds 37 skills and 70 original questions at startup. To initialise the database before running the server, run `.venv\Scripts\python -c "from backend.app.db import initialise; initialise()"` from the repository root. Existing workspace data is preserved.
 
-## Run the MySQL stack
+## Modes
 
-Install and start Docker Desktop. Copy `.env.example` to `.env` and set `MYSQL_ROOT_PASSWORD` and `MYSQL_PASSWORD` to your own alphanumeric passwords. Then run:
+| Mode | How to use it | What happens |
+| --- | --- | --- |
+| Synthetic demo | Select **Try synthetic demo** | The fictional candidate and documents are prefilled. Local example scoring demonstrates the complete feedback and adaptation loop. |
+| Private practice | Keep external text sharing off | Curated questions, local planning and writing checklists work with your real workspace. Scores appear when you use a scored mode. |
+| AI-assisted practice | Configure a provider and opt in during the document step | The server uses a structured LLM for profile extraction, selection, follow-ups, task recommendations, requests and rubric feedback. |
 
-```powershell
-docker compose up --build
-```
+To run a coursework session, open the synthetic demo and confirm the prefilled interview details. Review the fictional CV and job description, correct a profile detail and answer the five reflection prompts. After the four-question diagnostic, challenge an interpretation, generate a plan, add or remove a topic and approve the preview. Complete a task on the dashboard, run the eight-question mock, review the feedback and approve or dismiss an adaptation. Use **Profile & settings → Reset demo** to restore the starting scenario. The synthetic CV and job description are also available in [demo](demo).
 
-Open [the Docker application](http://localhost:8080). Nginx serves React and proxies requests to FastAPI; MySQL 8.4 stores workspaces in a persistent volume. Database and API ports are not exposed to the host. For a separately managed MySQL database, set `DATABASE_URL=mysql://user:password@host:3306/prepwise` and URL-encode special characters in credentials.
+## Environment
 
-## What works
+| Variable | Default | Use |
+| --- | --- | --- |
+| `DATABASE_URL` | `sqlite:///./prepwise.db` | SQLite file or `mysql://user:password@host:3306/prepwise`. URL-encode credentials. |
+| `LLM_PROVIDER` | `demo` | Set `openai` or `openrouter` to enable external AI. |
+| `LLM_API_KEY` | Empty | Configure a key for the selected provider in the server environment. |
+| `LLM_MODEL` | Empty | Use a model ID from your provider that supports JSON object responses. |
+| `LLM_TIMEOUT_SECONDS` | `45` | Per-request timeout for structured AI calls. |
+| `LLM_ATTEMPTS` | `2` | Limit for transient failures and invalid structured responses. |
+| `PRACTICE_BENCHMARK` | `70` | Threshold out of 100 for a full mock with at least six scored primary answers. |
+| `ENABLE_WHISPER` | `false` | Enable local speech transcription. |
+| `WHISPER_MODEL` | `base` | faster-whisper model name or an existing local model directory. |
+| `ALLOWED_ORIGINS` | Local Vite origins | Credentialed CORS allowlist, comma-separated. |
 
-- Three-step onboarding covers the interview goal, availability, confidence and learning priorities. Optional PDF, DOCX or TXT extraction lets the student review and edit CV / job description text before saving. Uploads are limited to 5 MB and originals are not retained.
-- A five-question starting assessment spans communication, behavioural examples, problem solving, data structures and algorithms. It can be completed at the student's pace.
-- A deterministic scheduler fits practice and reflection into the daily time budget before the interview, over any deadline from today to 180 days away. Stretch questions are introduced later for less confident students.
-- The dashboard displays actual task completion, practice streak, minutes invested and the interview countdown. The plan has a weekly calendar and a three-point explanation of its priorities.
-- The question bank supports search, category / difficulty filters, bookmarks and answer frameworks. Frameworks are revealed after attempting a question.
-- Practice includes text drafts, an optional timer that can be paused, read-aloud, hints, contextual follow-ups, feedback and a saved journal.
-- Configured AI coaching evaluates answers against a validated rubric, quotes evidence when available and generates questions from the student's verified context. It adapts future tasks while preserving today's tasks and completed work.
-- Students can add their own confidence assessment and change the plan's priorities without overwriting observed evidence.
-- A profile reset deletes saved CV text, answers, progress and the plan from the active workspace.
+Restart the backend after editing `.env`. For a walkthrough or automated tests, the synthetic demo works without credentials. Enable text sharing in the personal workspace only when you want to use the configured provider. Extraction sends the text entered or extracted from documents. Later calls send the relevant confirmed profile details, reflections, submitted answers or plan requests, depending on the operation. The server keeps credentials and audio local.
 
-## Enable AI coaching
-
-Keep all credentials in the root `.env`, never the frontend. Set **one** provider:
-
-```dotenv
-LLM_PROVIDER=openrouter
-LLM_API_KEY=your-provider-key
-LLM_MODEL=openrouter/free
-```
-
-Or set `LLM_PROVIDER=openai`, an OpenAI key and a currently supported chat model in `LLM_MODEL`. Restart FastAPI, then enable text sharing in the profile's final step. Students explicitly request tailored questions from the question bank. Data is sent to the configured provider only on answer submission or a tailored-question request.
-
-The integration uses the providers' OpenAI-compatible Chat Completions endpoint with JSON responses, validated by Pydantic. [OpenRouter's free router](https://openrouter.ai/collections/free-models/) selects from available free models; model availability, limits and provider data policies can change. See [OpenRouter's developer documentation](https://openrouter.ai/developers) and [OpenAI structured outputs](https://developers.openai.com/api/docs/guides/structured-outputs?api-mode=chat).
-
-`LLM_PROVIDER=demo` is the default. Offline feedback is a **writing checklist**, not a simulated AI assessment: it does not claim to evaluate technical correctness and never updates skill estimates. Provider failures preserve the answer in the editor and return an actionable error.
-
-## Optional local speech
+## Configure voice practice
 
 ```powershell
 .venv\Scripts\python -m pip install faster-whisper
 ```
 
-Set `ENABLE_WHISPER=true` and optionally `WHISPER_MODEL=base`, then restart the backend. First use downloads the model weights. The browser requests microphone access only when the student starts recording. Audio is uploaded to this backend for local transcription, deleted after processing and never sent to the LLM. The student reviews and edits the transcript before submitting it. Filler counts and pauses are estimates; neither affects coaching scores. Whisper transcription is an optional enhancement and is not included in the default Docker image.
+Set `ENABLE_WHISPER=true`, optionally set `WHISPER_MODEL=tiny` for a lighter CPU model, and restart the backend. First use of a model name downloads its weights. PyAV supplies the FFmpeg decoding libraries, so a separate FFmpeg command is generally unnecessary. The browser needs localhost or another secure context and requests permission only when recording starts. The recording is temporary. Review or edit the transcript before submitting and switch to text as needed. [faster-whisper setup](https://github.com/SYSTRAN/faster-whisper#requirements)
 
-## Verification and delivery
+## Optional MySQL stack
+
+Set environment variables `MYSQL_ROOT_PASSWORD` and `MYSQL_PASSWORD` to alphanumeric values in `.env`, then run `docker compose up --build`. The application is at [localhost port 8080](http://localhost:8080). MySQL and the API are internal to the Compose network. The base container omits the optional faster-whisper package.
+
+## Checks
+
+Run the backend checks from the repository root.
 
 ```powershell
+.venv\Scripts\python -m pip install -r backend/requirements-dev.txt
+.venv\Scripts\python -m ruff check backend
 .venv\Scripts\python -m pytest backend/tests -q
 cd frontend
+npm run typecheck
+npm run lint
 npm run build
+npx playwright install chromium
+npm run test:e2e
 ```
 
-Tests exercise deadline / daily-budget constraints, beginner pacing, preservation of completed tasks, onboarding, persistence, workspace isolation, follow-ups, extraction limits, malformed files, bookmarks, confidence reviews, reset, provider errors and AI-driven adaptation. Set `TEST_MYSQL_URL` to also exercise the MySQL repository.
+The browser suite starts isolated services on ports 8010 and 5180 and uses its own SQLite file. Set `PREPWISE_BROWSER_CHANNEL=chrome` to use installed Chrome instead of the downloaded Chromium. Set `TEST_MYSQL_URL` to a dedicated test database to include the optional MySQL repository test. Browser screenshots and reports are in the ignored `frontend/test-results` directory.
 
-GitHub Actions builds the frontend and runs backend tests against SQLite plus a MySQL service. On successful pushes to `main`, it publishes SHA-tagged API and web container images to GHCR. Application deployment to a chosen server is not configured; the images are deployable with the supplied Compose topology. The Sites deployment is a private, static **browser demo**; it does not host Python or MySQL.
+## Code and coursework materials
 
-## Architecture and boundaries
+| Location | Contents |
+| --- | --- |
+| `frontend/src` | React, TypeScript, Tailwind and CSS interface |
+| `backend/app` | FastAPI routes, SQL repository, bank, rules, provider and local speech adapter |
+| `backend/tests` and `frontend/e2e` | Python unit/integration and Playwright workflows |
+| [System architecture](docs/SYSTEM_ARCHITECTURE.md) | Human-visible flow, implementation diagrams, schema and scoring |
+| [Implementation report](docs/IMPLEMENTATION_REPORT.md) | Inherited implementation, delivery decisions and verification |
+| [Study scenario](docs/STUDY_SCENARIO.md) | Think-aloud walkthrough with fictional material |
 
-`frontend/src` contains the web app and offline demo. `backend/app` contains the API, SQL repository, question catalog, scheduler and coaching boundary. Workspace state is stored as JSON in a MySQL `LONGTEXT` column (SQLite `TEXT` in development), with row-locked mutations and bound SQL parameters. This intentionally small prototype repository can later be normalised into profiles, tasks and session tables.
+## Operational limits
 
-Each browser receives an opaque, HttpOnly, SameSite session cookie for a separate workspace. This is a local MVP, with no account login, cross-device recovery or public production identity layer. Before deploying the full backend to the public internet, add account authentication, HTTPS-only cookies, request limits, retention controls and database backups. Stored CV text and answers are not encrypted at the application layer. User-provided documents are untrusted input in AI prompts; returned output is validated and rendered as text.
-
-AI observations are provisional coaching feedback, not a validated measure of employability. General questions do not predict a company's interview. Technical answers are not executed. Prompt guardrails reduce but cannot eliminate model mistakes, so frameworks encourage reasoning, verification and reflection.
+Prepwise is a local coursework application. Each browser has an opaque, HttpOnly cookie for its workspace. Account sign-in, cross-device recovery, automatic retention cleanup and application-layer encryption are outside the implementation. Uploaded documents need extractable text, and image-only PDFs require a manual paste or transcription. AI evidence and the practice benchmark support coaching. Actual interview outcomes depend on additional factors and are outside the benchmark’s scope.

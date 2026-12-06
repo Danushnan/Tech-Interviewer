@@ -57,6 +57,7 @@ from .learning_plan import (
     task_key,
     task_public,
     validate_task,
+    validate_recommendations,
 )
 from .learning_profile import SELF_QUESTIONS, clean_documents, extract_profile, initial_state, verify_claims
 from .provider import ProviderError, read_context, structured
@@ -579,10 +580,7 @@ async def generate_plan(regenerate: bool = False, context=Depends(state_context)
     mode = get_mode(state['candidate'], state['synthetic'])
 
     def validate(result):
-        for task in result.tasks:
-            validate_task(task, state, bank)
-            if set(task.skill_ids).intersection(state['excluded_topics']):
-                raise PlanError('A recommendation uses a topic you removed.')
+        validate_recommendations(result, state, bank)
 
     try:
         if mode == 'ai':

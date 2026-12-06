@@ -55,8 +55,10 @@ Restart the backend after editing `.env`. For a walkthrough or automated tests, 
 ## Configure voice practice
 
 ```powershell
-.venv\Scripts\python -m pip install faster-whisper
+.venv\Scripts\python -m pip install -r backend/requirements-voice.txt
 ```
+
+If the virtual environment was created with uv and has no pip, use `uv pip install --python .venv/Scripts/python.exe -r backend/requirements-voice.txt` instead.
 
 Set `ENABLE_WHISPER=true`, optionally set `WHISPER_MODEL=tiny` for a lighter CPU model, and restart the backend. First use of a model name downloads its weights. PyAV supplies the FFmpeg decoding libraries, so a separate FFmpeg command is generally unnecessary. The browser needs localhost or another secure context and requests permission only when recording starts. The recording is temporary. Review or edit the transcript before submitting and switch to text as needed. [faster-whisper setup](https://github.com/SYSTRAN/faster-whisper#requirements)
 

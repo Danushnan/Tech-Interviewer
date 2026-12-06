@@ -81,6 +81,17 @@ class ProfileExtraction(Schema):
     target_company: TargetHint | None = None
 
 
+class CompactClaim(Claim):
+    text: Short
+    excerpt: str = Field(min_length=1, max_length=220)
+
+
+class ProfileExtractionDraft(ProfileExtraction):
+    # Generation stays concise; confirmed profiles retain the original editing limits.
+    claims: list[CompactClaim] = Field(max_length=16)
+    inferences: list[Note] = Field(max_length=3)
+
+
 class ConfirmProfile(ExtractionRequest):
     claims: list[Claim] = Field(max_length=40)
 

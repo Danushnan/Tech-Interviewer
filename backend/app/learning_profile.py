@@ -2,8 +2,8 @@ import re
 from datetime import date, timedelta
 from uuid import uuid4
 
-from .learning_models import Candidate, Claim, Documents, ProfileExtraction, TargetHint
-from .provider import structured
+from .learning_models import Candidate, Claim, Documents, ProfileExtraction, ProfileExtractionDraft, TargetHint
+from .provider import SourceEvidenceError, structured
 
 SELF_QUESTIONS = [
     'What do you find most challenging about interviews?',
@@ -84,11 +84,11 @@ def source_text(documents, source):
 
 
 def verify_claims(claims, documents, confirm=False):
-    for claim in claims:
+    for index, claim in enumerate(claims):
         if confirm and claim.source == 'user':
             continue
         if not claim.excerpt or claim.excerpt not in source_text(documents, claim.source):
-            raise ValueError('An extracted claim refers to text missing from its source.')
+            raise SourceEvidenceError(f'claims[{index}].excerpt')
 
 
 def clean_documents(documents):
@@ -102,9 +102,10 @@ def clean_documents(documents):
 def verify_extraction(result, documents):
     verify_claims(result.claims, documents)
     job = source_text(documents, 'job_description')
-    for hint in (result.target_role, result.target_company):
+    for field in ('target_role', 'target_company'):
+        hint = getattr(result, field)
         if hint and (hint.excerpt not in job or hint.text.casefold() not in hint.excerpt.casefold()):
-            raise ValueError('A suggested interview target is missing from the job description.')
+            raise SourceEvidenceError(field)
 
 
 async def extract_profile(candidate, documents, provider):
@@ -116,7 +117,7 @@ async def extract_profile(candidate, documents, provider):
     if provider == 'ai':
         return await structured(
             'profile',
-            ProfileExtraction,
+            ProfileExtractionDraft,
             {
                 'role': candidate.role,
                 'experience': candidate.experience,

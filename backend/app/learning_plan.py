@@ -6,6 +6,7 @@ from uuid import uuid4
 
 from .bank import SKILLS
 from .learning_models import Operation, TaskDraft
+from .provider import WorkflowValidationError
 
 PRIORITY = {'high': 0, 'medium': 1, 'low': 2}
 RESOURCES = {
@@ -76,7 +77,7 @@ ACTIVITIES = {
 }
 
 
-class PlanError(ValueError):
+class PlanError(WorkflowValidationError):
     pass
 
 
@@ -186,6 +187,19 @@ def validate_task(task, state, bank):
         for i in task.requirement_indices
     ):
         raise PlanError('An activity refers to an unknown job requirement.')
+
+
+def validate_recommendations(result, state, bank):
+    failures = []
+    for index, task in enumerate(result.tasks):
+        try:
+            validate_task(task, state, bank)
+            if set(task.skill_ids).intersection(state['excluded_topics']):
+                raise PlanError('A recommendation uses a topic you removed.')
+        except PlanError as exc:
+            failures.append(f'tasks[{index}]: {exc}')
+    if failures:
+        raise PlanError(' '.join(failures))
 
 
 def suggested_task(skill_id, state, kind='focused', question=None, skill=None):

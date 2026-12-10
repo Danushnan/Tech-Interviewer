@@ -6,9 +6,9 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
-from backend.app import provider
+from backend.app import learning_api, provider
 from backend.app.learning_models import (
-    ActivityFeedback, Candidate, Documents, FollowUp, InterviewReview, PlanResponse,
+    ActivityFeedback, Candidate, Documents, ExtractionRequest, FollowUp, InterviewReview, PlanResponse,
     ProfileExtraction, Selection, TaskRecommendations,
 )
 from backend.app.learning_profile import extract_profile
@@ -164,6 +164,7 @@ def test_feedback_reserves_output_budget_and_recovers_from_reasoning_cutoff(monk
     assert 'used all output tokens for reasoning' in records[1]['messages'][2]['content']
     if provider_name == 'openrouter':
         assert records[0]['reasoning'] == {'max_tokens': 1024}
+        assert records[1]['reasoning'] == {'enabled': False}
         assert records[0]['max_tokens'] == 10000
         assert records[0]['response_format']['type'] == 'json_schema'
         assert records[0]['provider']['require_parameters'] is True
@@ -271,11 +272,55 @@ def test_all_workflows_bound_reasoning_and_recover_after_cutoff(monkeypatch, wor
     for record in records:
         assert record['response_format']['type'] == 'json_schema'
         assert record['provider']['require_parameters'] is True
-        assert record['reasoning'] == {'max_tokens': 1024}
-        assert record['max_tokens'] > record['reasoning']['max_tokens'] + 2000
+        assert record['max_tokens'] > 1024 + 2000
+    assert records[0]['reasoning'] == {'max_tokens': 1024}
+    assert records[1]['reasoning'] == {'enabled': False}
     if workflow == 'tasks':
         assert records[0]['max_tokens'] == 10000
     assert 'used all output tokens for reasoning' in records[1]['messages'][2]['content']
+
+
+@pytest.mark.parametrize('failure', ['reasoning_cutoff', 'unsupported_reasoning', 'invalid_excerpt'])
+def test_profile_uses_local_extraction_if_provider_fails(monkeypatch, failure):
+    settings = SimpleNamespace(
+        llm_provider='openrouter', llm_model='openrouter/free', llm_api_key='test',
+        llm_timeout_seconds=10, llm_attempts=2,
+    )
+    monkeypatch.setattr(provider, 'get_settings', lambda: settings)
+    records = []
+
+    def respond(request):
+        records.append(json.loads(request.content))
+        if len(records) == 2 and failure == 'unsupported_reasoning':
+            return httpx.Response(400)
+        if failure == 'invalid_excerpt':
+            return httpx.Response(200, json={'choices': [{
+                'finish_reason': 'stop',
+                'message': {'content': json.dumps({'claims': [{
+                    'kind': 'technical_skill', 'text': 'SQL', 'source': 'cv', 'excerpt': 'Skills: SQL',
+                }], 'inferences': []})},
+            }]})
+        return httpx.Response(200, json={
+            'model': 'liquid/lfm-3-1.7b:free',
+            'choices': [{'finish_reason': 'length', 'message': {'content': None}}],
+            'usage': {'completion_tokens': 8000, 'completion_tokens_details': {'reasoning_tokens': 8000}},
+        })
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
+    monkeypatch.setattr(provider.httpx, 'AsyncClient', lambda **kwargs: client)
+    request = ExtractionRequest(
+        candidate=Candidate(name='Fictional Student', role='Software Engineer', consent_ai=True),
+        documents=Documents(cv={'text': 'Skills: Python'}),
+    )
+    result = asyncio.run(learning_api.extract(request, context=('workspace', {'synthetic': False})))
+
+    assert len(records) == 2
+    if failure != 'invalid_excerpt':
+        assert records[1]['reasoning'] == {'enabled': False}
+    assert result['source'] == 'private'
+    assert result['claims'][0]['excerpt'] == 'Skills: Python'
+    assert result['documents']['cv']['text'] == 'Skills: Python'
+    assert request.candidate.consent_ai is True
 
 
 def test_plan_retry_receives_failed_business_rule(monkeypatch):

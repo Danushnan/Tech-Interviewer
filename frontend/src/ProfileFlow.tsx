@@ -194,6 +194,9 @@ export default function ProfileFlow({ data, save, next }: { data: Workspace; sav
             </label>}
           </>}
           {step === 2 && <>
+            {source === "private" && candidate.consent_ai && <p role="status" className="muted">
+              AI extraction was unavailable. Prepwise extracted the details below locally.
+            </p>}
             <p className="muted">{source === "ai" ? "AI-extracted details include source excerpts for review." :
               "Review source excerpts where available. You can enter details manually."} Edited claims are marked as your input.</p>
             {(["role", "company"] as const).map(key => {

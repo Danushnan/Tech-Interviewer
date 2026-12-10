@@ -138,6 +138,8 @@ async def structured(workflow, schema, context, validate=None):
                     if (isinstance(completion_tokens, int) and completion_tokens > 0
                             and isinstance(reasoning_tokens, int) and reasoning_tokens >= completion_tokens):
                         failure = 'The AI model used its entire output budget for reasoning without generating a response.'
+                        if settings.llm_provider == 'openrouter':
+                            payload['reasoning'] = {'enabled': False}
                         retry_feedback(payload, 'The previous attempt used all output tokens for reasoning and '
                                        'produced no final JSON. Keep reasoning brief and produce the complete JSON '
                                        'response within the output budget. Include every required item.')

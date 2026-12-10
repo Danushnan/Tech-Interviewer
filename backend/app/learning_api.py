@@ -231,8 +231,9 @@ async def extract(request: ExtractionRequest, context=Depends(state_context)):
     mode = get_mode(request.candidate.model_dump(), context[1]['synthetic'])
     try:
         result = await extract_profile(request.candidate, request.documents, mode)
-    except ProviderError as exc:
-        raise HTTPException(503, str(exc)) from exc
+    except ProviderError:
+        mode = 'private'
+        result = await extract_profile(request.candidate, request.documents, mode)
     return {**result.model_dump(), 'source': mode, 'documents': request.documents.model_dump()}
 
 

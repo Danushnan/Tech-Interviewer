@@ -1,0 +1,7 @@
+Maya Patel · Final-year Computer Science student
+Education: BSc Computer Science, Northbridge University (fictional)
+Skills: Python, React, TypeScript, SQL, Git
+Project: Campus Rooms, a booking tool for student study spaces
+Experience: Implemented the booking API and wrote tests for overlapping reservations.
+Project: Community Pantry, a team inventory dashboard built with React and SQLite
+Achievement: Presented the working Campus Rooms prototype at a fictional student showcase.

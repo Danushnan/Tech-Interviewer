@@ -27,6 +27,7 @@ export default defineConfig({
       url: "http://127.0.0.1:8010/api/health",
       env: {
         DATABASE_URL: "sqlite:///./prepwise-e2e.sqlite3", LLM_PROVIDER: "demo", ENABLE_WHISPER: "true",
+        LLM_CREDENTIALS_SECRET: "prepwise-test-only-workspace-secret",
       },
       reuseExistingServer: false,
       timeout: 45_000,

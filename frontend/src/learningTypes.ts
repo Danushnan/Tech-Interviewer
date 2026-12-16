@@ -4,6 +4,7 @@ export type DocumentKey = "cv" | "job_description" | "cover_letter";
 export type Mode = "diagnostic" | "full" | "behavioural" | "cv" | "technical" | "weak" | "custom";
 export type InputMode = "text" | "voice";
 export type Priority = "high" | "medium" | "low";
+export type PersonalProvider = "openai" | "anthropic";
 
 export type Candidate = {
   name: string; role: string; company: string; interview_date: string | null; horizon_days: number;
@@ -70,7 +71,9 @@ export type Workspace = {
   version: number;
   synthetic: boolean; candidate: Candidate; documents: Documents; claims: Claim[]; confirmed: boolean;
   self_report: SelfReport | null; tasks: Task[]; interviews: Interview[]; skills: Skill[]; self_questions: string[];
-  generated: boolean; voice_enabled: boolean; provider: string; ai_configured: boolean; deadline: string; today: string;
+  generated: boolean; voice_enabled: boolean; provider: PersonalProvider | "openrouter" | "demo";
+  ai_configured: boolean; personal_provider: PersonalProvider | null; personal_key_available: boolean;
+  openrouter_available: boolean; key_storage_enabled: boolean; deadline: string; today: string;
   days_left: number; proposals: Proposal[]; revisions: { id: string; date: string; label: string; changes: string[] }[];
   progress: { today_total: number; today_completed: number; overall_total: number; overall_completed: number;
     minutes_remaining: number; missed: number };

@@ -1,11 +1,13 @@
 import json
 import logging
+from dataclasses import dataclass, field
 
 import httpx
 from pydantic import ValidationError
 
 from .config import get_settings
 from .learning_prompts import BASE, INSTRUCTIONS, PROMPT_VERSION
+from .llm_credentials import open_workspace_key
 
 logger = logging.getLogger(__name__)
 
@@ -17,6 +19,74 @@ OPENROUTER_OUTPUT_TOKENS = {
     'tasks': 10000,
     'assistant': 6500,
 }
+
+
+@dataclass(frozen=True)
+class Provider:
+    name: str
+    model: str
+    api_key: str = field(repr=False)
+    personal: bool = False
+
+
+def server_provider(settings):
+    if settings.llm_provider != 'demo' and settings.llm_api_key and settings.llm_model:
+        return Provider(settings.llm_provider, settings.llm_model, settings.llm_api_key)
+    return None
+
+
+def configured_providers(settings, state=None):
+    server = server_provider(settings)
+    personal = open_workspace_key(state, settings)
+    if not personal:
+        return [server] if server else []
+    name, key = personal
+    model = settings.openai_model if name == 'openai' else settings.anthropic_model
+    primary = Provider(name, model, key, personal=True)
+    return [primary, server] if server and server.name == 'openrouter' else [primary]
+
+
+def json_payload(provider, messages, max_tokens):
+    token_limit = 'max_completion_tokens' if provider.name == 'openai' else 'max_tokens'
+    return {
+        'model': provider.model,
+        'messages': messages,
+        'response_format': {'type': 'json_object'},
+        token_limit: max_tokens,
+    }
+
+
+async def request_completion(client, provider, payload):
+    if provider.name == 'anthropic':
+        messages = payload['messages']
+        system = '\n\n'.join(message['content'] for message in messages if message['role'] == 'system')
+        response = await client.post(
+            'https://api.anthropic.com/v1/messages',
+            headers={'Authorization': f'Bearer {provider.api_key}', 'anthropic-version': '2026-10-21'},
+            json={
+                'model': provider.model,
+                'system': system + '\n\nReturn a single JSON object without Markdown or surrounding text.',
+                'messages': [message for message in messages if message['role'] != 'system'],
+                'max_tokens': payload['max_tokens'],
+            },
+        )
+        response.raise_for_status()
+        body = response.json()
+        content = ''.join(block['text'] for block in body['content'] if block['type'] == 'text')
+        return {
+            'model': body.get('model'),
+            'usage': {'completion_tokens': (body.get('usage') or {}).get('output_tokens')},
+            'choices': [{
+                'finish_reason': 'length' if body.get('stop_reason') == 'max_tokens' else body.get('stop_reason'),
+                'message': {'content': content},
+            }],
+        }
+    base = 'https://api.openai.com/v1' if provider.name == 'openai' else 'https://openrouter.ai/api/v1'
+    response = await client.post(
+        f'{base}/chat/completions', json=payload, headers={'Authorization': f'Bearer {provider.api_key}'},
+    )
+    response.raise_for_status()
+    return response.json()
 
 
 def strict_schema(value):
@@ -67,41 +137,47 @@ class SourceEvidenceError(ValueError):
         super().__init__(f'{field} does not match its source text.')
 
 
-def read_context(candidate, demo):
+def read_context(candidate, demo, state=None):
     if demo:
         return 'demo'
     if not candidate.get('consent_ai'):
         return 'private'
-    settings = get_settings()
-    if settings.llm_provider == 'demo' or not settings.llm_api_key or not settings.llm_model:
+    if not configured_providers(get_settings(), state):
         raise ProviderError(
-            'AI is unavailable. Configure the provider, turn off external text sharing for private practice, or open the synthetic demo.'
+            'AI is unavailable. Add an API key in Profile & settings, turn off external text sharing for private practice, or open the synthetic demo.'
         )
     return 'ai'
 
 
-async def structured(workflow, schema, context, validate=None):
+async def structured(workflow, schema, context, validate=None, *, state=None):
     settings = get_settings()
-    base = (
-        'https://api.openai.com/v1' if settings.llm_provider == 'openai' else 'https://openrouter.ai/api/v1'
+    providers = configured_providers(settings, state)
+    if not providers:
+        raise ProviderError('No AI provider is configured.')
+    for index, provider in enumerate(providers):
+        try:
+            return await structured_completion(provider, settings, workflow, schema, context, validate)
+        except ProviderError:
+            if index == len(providers) - 1:
+                raise
+            logger.info('AI workflow=%s: using OpenRouter fallback after %s', workflow, provider.name)
+
+
+async def structured_completion(provider, settings, workflow, schema, context, validate):
+    messages = [
+        {
+            'role': 'system',
+            'content': f'{BASE}\nVersion: {PROMPT_VERSION}\n{INSTRUCTIONS[workflow]}\n'
+            f'Schema: {json.dumps(schema.model_json_schema(), ensure_ascii=False)}',
+        },
+        {'role': 'user', 'content': json.dumps(context, ensure_ascii=False)},
+    ]
+    payload = json_payload(
+        provider, messages, {'evaluate': 6500, 'tasks': 4200, 'profile': 8000}.get(workflow, 2400),
     )
-    payload = {
-        'model': settings.llm_model,
-        'messages': [
-            {
-                'role': 'system',
-                'content': f'{BASE}\nVersion: {PROMPT_VERSION}\n{INSTRUCTIONS[workflow]}\n'
-                f'Schema: {json.dumps(schema.model_json_schema(), ensure_ascii=False)}',
-            },
-            {'role': 'user', 'content': json.dumps(context, ensure_ascii=False)},
-        ],
-        'response_format': {'type': 'json_object'},
-    }
-    token_limit = 'max_completion_tokens' if settings.llm_provider == 'openai' else 'max_tokens'
-    payload[token_limit] = {'evaluate': 6500, 'tasks': 4200, 'profile': 8000}.get(workflow, 2400)
     # All current workflow output schemas use fixed fields, not arbitrary dictionaries.
     # Apply the same routing and reasoning policy to every workflow, including new ones.
-    if settings.llm_provider == 'openrouter':
+    if provider.name == 'openrouter':
         payload['response_format'] = {
             'type': 'json_schema',
             'json_schema': {
@@ -110,18 +186,12 @@ async def structured(workflow, schema, context, validate=None):
         }
         payload['provider'] = {'require_parameters': True}
         payload['reasoning'] = {'max_tokens': OPENROUTER_REASONING_TOKENS}
-        payload[token_limit] = OPENROUTER_OUTPUT_TOKENS.get(workflow, 2400 + OPENROUTER_REASONING_TOKENS)
+        payload['max_tokens'] = OPENROUTER_OUTPUT_TOKENS.get(workflow, 2400 + OPENROUTER_REASONING_TOKENS)
     failure = 'The AI provider could not return a valid response.'
     async with httpx.AsyncClient(timeout=httpx.Timeout(settings.llm_timeout_seconds, connect=8)) as client:
         for attempt in range(settings.llm_attempts):
             try:
-                response = await client.post(
-                    f'{base}/chat/completions',
-                    json=payload,
-                    headers={'Authorization': f'Bearer {settings.llm_api_key}'},
-                )
-                response.raise_for_status()
-                body = response.json()
+                body = await request_completion(client, provider, payload)
                 choice = body['choices'][0]
                 if choice.get('finish_reason') == 'length':
                     failure = 'The AI response reached its output token limit and was cut off.'
@@ -132,13 +202,13 @@ async def structured(workflow, schema, context, validate=None):
                     logger.warning(
                         'AI workflow=%s attempt=%s: output token limit reached '
                         '(model=%s completion_tokens=%s reasoning_tokens=%s)',
-                        workflow, attempt + 1, body.get('model'),
+                        workflow, attempt + 1, provider.model,
                         completion_tokens, reasoning_tokens,
                     )
                     if (isinstance(completion_tokens, int) and completion_tokens > 0
                             and isinstance(reasoning_tokens, int) and reasoning_tokens >= completion_tokens):
                         failure = 'The AI model used its entire output budget for reasoning without generating a response.'
-                        if settings.llm_provider == 'openrouter':
+                        if provider.name == 'openrouter':
                             payload['reasoning'] = {'enabled': False}
                         retry_feedback(payload, 'The previous attempt used all output tokens for reasoning and '
                                        'produced no final JSON. Keep reasoning brief and produce the complete JSON '

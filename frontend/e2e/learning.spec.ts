@@ -49,6 +49,27 @@ async function capture(page: Page, path: string) {
   await page.screenshot({ path, fullPage: true, animations: "disabled" });
 }
 
+test("a personal API key can be saved, replaced and removed from settings", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/#profile");
+  const settings = page.getByRole("region", { name: "AI provider" });
+  const input = settings.getByLabel("API key", { exact: true });
+  await expect(input).toHaveAttribute("type", "password");
+  await input.fill("test-openai-key");
+  await settings.getByRole("button", { name: "Save key" }).click();
+  await expect(settings.getByRole("status")).toHaveText("OpenAI API key saved.");
+  await page.reload();
+  await expect(settings.getByText("OpenAI API key", { exact: true })).toBeVisible();
+  await expect(input).toHaveValue("");
+  await settings.getByRole("combobox", { name: "Provider", exact: true }).selectOption("anthropic");
+  await input.fill("test-claude-key");
+  await settings.getByRole("button", { name: "Replace key" }).click();
+  await expect(settings.getByRole("status")).toHaveText("Claude API key saved.");
+  await settings.getByRole("button", { name: "Remove key" }).click();
+  await expect(settings.getByRole("status")).toHaveText("API key removed.");
+  await noOverflow(page);
+});
+
 test("dashboard reset requires confirmation and clears the saved workspace", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await profile(page);

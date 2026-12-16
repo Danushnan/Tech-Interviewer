@@ -108,7 +108,7 @@ def verify_extraction(result, documents):
             raise SourceEvidenceError(field)
 
 
-async def extract_profile(candidate, documents, provider):
+async def extract_profile(candidate, documents, provider, *, state=None):
     clean_documents(documents)
     if not any(
         source_text(documents, source) for source in ('cv', 'job_description', 'cover_letter', 'user')
@@ -124,6 +124,7 @@ async def extract_profile(candidate, documents, provider):
                 'documents': documents.model_dump(),
             },
             lambda result: verify_extraction(result, documents),
+            state=state,
         )
     claims = []
     label_kinds = {

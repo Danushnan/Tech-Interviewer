@@ -31,7 +31,7 @@ The server creates its local SQLite file and seeds 37 skills and 70 original que
 | --- | --- | --- |
 | Synthetic demo | Select **Try synthetic demo** | The fictional candidate and documents are prefilled. Local example scoring demonstrates the complete feedback and adaptation loop. |
 | Private practice | Keep external text sharing off | Curated questions, local planning and writing checklists work with your real workspace. Scores appear when you use a scored mode. |
-| AI-assisted practice | Configure a provider and opt in during the document step | The server uses a structured LLM for profile extraction, selection, follow-ups, task recommendations, requests and rubric feedback. |
+| AI-assisted practice | Add an API key in **Profile & settings → AI provider** or use the server provider, then opt in during the document step | The server uses a structured LLM for profile extraction, selection, follow-ups, task recommendations, requests and rubric feedback. |
 
 To run a coursework session, open the synthetic demo and confirm the prefilled interview details. Review the fictional CV and job description, correct a profile detail and answer the five reflection prompts. After the four-question diagnostic, challenge an interpretation, generate a plan, add or remove a topic and approve the preview. Complete a task on the dashboard, run the eight-question mock, review the feedback and approve or dismiss an adaptation. Use **Profile & settings → Reset demo** to restore the starting scenario. The synthetic CV and job description are also available in [demo](demo).
 
@@ -43,6 +43,9 @@ To run a coursework session, open the synthetic demo and confirm the prefilled i
 | `LLM_PROVIDER` | `demo` | Set `openai` or `openrouter` to enable external AI. |
 | `LLM_API_KEY` | Empty | Configure a key for the selected provider in the server environment. |
 | `LLM_MODEL` | Empty | Use a model ID from your provider that supports JSON object responses. |
+| `LLM_CREDENTIALS_SECRET` | Empty | Stable, random server secret for encrypting personal workspace keys. If empty, Prepwise derives the encryption key from `LLM_API_KEY`. |
+| `OPENAI_MODEL` | `gpt-5.4-mini` | Model for personal OpenAI keys. |
+| `ANTHROPIC_MODEL` | `claude-sonnet-5-5` | Model for personal Claude keys. |
 | `LLM_TIMEOUT_SECONDS` | `45` | Per-request timeout for structured AI calls. |
 | `LLM_ATTEMPTS` | `2` | Limit for transient failures and invalid structured responses. |
 | `PRACTICE_BENCHMARK` | `70` | Threshold out of 100 for a full mock with at least six scored primary answers. |
@@ -50,7 +53,13 @@ To run a coursework session, open the synthetic demo and confirm the prefilled i
 | `WHISPER_MODEL` | `base` | faster-whisper model name or an existing local model directory. |
 | `ALLOWED_ORIGINS` | Local Vite origins | Credentialed CORS allowlist, comma-separated. |
 
-Restart the backend after editing `.env`. For a walkthrough or automated tests, the synthetic demo works without credentials. Enable text sharing in the personal workspace only when you want to use the configured provider. Extraction sends the text entered or extracted from documents. Later calls send the relevant confirmed profile details, reflections, submitted answers or plan requests, depending on the operation. The server keeps credentials and audio local.
+### Personal API keys and OpenRouter fallback
+
+Users can save one [OpenAI API key](https://platform.openai.com/api-keys) or [Claude Developer API key](https://platform.claude.com/docs/en/get-api-key) per personal workspace and replace or remove it at any time. Prepwise tries that provider first after the user enables external text processing. With `LLM_PROVIDER=openrouter`, `LLM_API_KEY` and `LLM_MODEL` configured, Prepwise uses the server's OpenRouter connection when the workspace has no key or the personal provider fails.
+
+Keep `LLM_CREDENTIALS_SECRET` stable if you rotate the server API key. To enable personal keys on a server without a provider key, set `LLM_CREDENTIALS_SECRET` to a random value such as the output of `python -c "import secrets; print(secrets.token_urlsafe(32))"`. If the effective encryption secret changes, users need to re-enter their personal keys. Restart the backend after editing `.env`.
+
+Extraction sends entered or extracted document text. Later calls send the relevant confirmed profile details, reflections, submitted answers or plan requests for each operation. API keys are stored encrypted and sent only to their own provider for authentication. Audio is processed locally. The synthetic demo works without credentials.
 
 ## Configure voice practice
 

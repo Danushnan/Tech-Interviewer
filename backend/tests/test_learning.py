@@ -7,7 +7,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from backend.app import learning_api, provider
+from backend.app import db, learning_api, provider
 from backend.app.bank import QUESTIONS
 from backend.app.config import get_settings
 from backend.app.learning_interview import choose_questions, question_options, validate_review
@@ -58,6 +58,76 @@ def client(tmp_path, monkeypatch):
 def successful(response):
     assert response.is_success, response.text
     return response.json()
+
+
+@pytest.mark.parametrize(('name', 'host', 'path'), [
+    ('openai', 'api.openai.com', '/v1/chat/completions'),
+    ('anthropic', 'api.anthropic.com', '/v1/messages'),
+])
+def test_personal_key_routing_and_openrouter_fallback(client, monkeypatch, name, host, path):
+    monkeypatch.setenv('LLM_PROVIDER', 'openrouter')
+    monkeypatch.setenv('LLM_API_KEY', 'server-openrouter-key')
+    monkeypatch.setenv('LLM_MODEL', 'test-openrouter-model')
+    monkeypatch.setenv('LLM_CREDENTIALS_SECRET', '')
+    get_settings.cache_clear()
+    calls = []
+    key = 'test-personal-key'
+    reject_key = False
+
+    def mock(request):
+        calls.append(request.url.host)
+        payload = json.loads(request.content)
+        assert key not in json.dumps(payload)
+        result = json.dumps({'claims': [], 'inferences': []})
+        if request.url.host == host:
+            assert request.url.path == path
+            assert request.headers['authorization'] == f'Bearer {key}'
+            if name == 'anthropic':
+                assert 'anthropic-version' in request.headers
+                assert 'system' in payload and payload['messages'][0]['role'] == 'user'
+                assert 'response_format' not in payload
+                body = {'content': [{'type': 'text', 'text': result}], 'stop_reason': 'end_turn'}
+            else:
+                assert 'max_completion_tokens' in payload
+                body = {'choices': [{'message': {'content': result}}]}
+            return httpx.Response(401 if reject_key else 200, json=body)
+        assert request.url.host == 'openrouter.ai'
+        assert request.headers['authorization'] == 'Bearer server-openrouter-key'
+        assert payload['response_format']['type'] == 'json_schema'
+        return httpx.Response(200, json={'choices': [{'message': {'content': result}}]})
+
+    original = httpx.AsyncClient
+    monkeypatch.setattr(httpx, 'AsyncClient', lambda **kwargs: original(transport=httpx.MockTransport(mock), **kwargs))
+    endpoint = '/api/learning/settings/llm-key'
+    response = client.put(endpoint, json={'provider': name, 'api_key': ' ' + key + ' '})
+    data = successful(response)
+    assert key not in response.text and 'llm_key' not in data
+    assert data['personal_key_available'] and data['provider'] == name and data['openrouter_available']
+    stored = db.read_workspace(client.cookies['prepwise_workspace'])
+    assert stored['learning']['llm_key']['provider'] == name and key not in json.dumps(stored)
+    assert key not in client.get('/api/workspace').text
+    with TestClient(app) as other:
+        assert successful(other.get('/api/learning'))['personal_provider'] is None
+    assert client.put(endpoint, headers=PERSONA, json={'provider': name, 'api_key': key}).status_code == 403
+    invalid = client.put(endpoint, json={'provider': 'unknown', 'api_key': key})
+    assert invalid.status_code == 422 and key not in invalid.text
+
+    profile = {'candidate': data['candidate'], 'documents': {'manual': 'I built a booking system.'}}
+    extract = '/api/learning/profile/extract'
+    assert successful(client.post(extract, json=profile))['source'] == 'private'
+    assert not calls
+    profile['candidate']['consent_ai'] = True
+    assert successful(client.post(extract, json=profile))['source'] == 'ai'
+    assert calls == [host]
+
+    reject_key = True
+    calls.clear()
+    assert successful(client.post(extract, json=profile))['source'] == 'ai'
+    assert calls == [host, 'openrouter.ai']
+    assert successful(client.delete(endpoint))['personal_provider'] is None
+    calls.clear()
+    assert successful(client.post(extract, json=profile))['source'] == 'ai'
+    assert calls == ['openrouter.ai']
 
 
 def synthetic_setup(client):
@@ -333,7 +403,7 @@ def test_local_diagnostic_question_mix_and_no_repeat():
 def test_provider_retries_validates_and_keeps_document_in_data(monkeypatch):
     records = []
     settings = get_settings().model_copy(
-        update={'llm_provider': 'openai', 'llm_attempts': 2, 'llm_model': 'mock'}
+        update={'llm_provider': 'openai', 'llm_attempts': 2, 'llm_model': 'mock', 'llm_api_key': 'mock'}
     )
     monkeypatch.setattr(provider, 'get_settings', lambda: settings)
     original = httpx.AsyncClient
@@ -387,7 +457,7 @@ def test_provider_retries_validates_and_keeps_document_in_data(monkeypatch):
 def test_provider_reports_errors_with_bounded_retries(monkeypatch, failure):
     count = 0
     settings = get_settings().model_copy(
-        update={'llm_provider': 'openai', 'llm_attempts': 2, 'llm_model': 'mock'}
+        update={'llm_provider': 'openai', 'llm_attempts': 2, 'llm_model': 'mock', 'llm_api_key': 'mock'}
     )
     monkeypatch.setattr(provider, 'get_settings', lambda: settings)
     original = httpx.AsyncClient
@@ -458,7 +528,9 @@ def test_mocked_ai_plan_change_requires_approval(client, monkeypatch):
     synthetic_setup(client)
     run_interview(client, 'diagnostic')
     successful(client.post('/api/learning/plan/generate', headers=PERSONA))
-    settings = get_settings().model_copy(update={'llm_provider': 'openai', 'llm_attempts': 1})
+    settings = get_settings().model_copy(
+        update={'llm_provider': 'openai', 'llm_attempts': 1, 'llm_model': 'mock', 'llm_api_key': 'mock'}
+    )
     monkeypatch.setattr(provider, 'get_settings', lambda: settings)
     monkeypatch.setattr(learning_api, 'get_mode', lambda *_: 'ai')
     original = httpx.AsyncClient

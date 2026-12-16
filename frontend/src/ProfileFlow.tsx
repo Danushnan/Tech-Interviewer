@@ -24,7 +24,6 @@ export default function ProfileFlow({ data, save, next }: { data: Workspace; sav
   const [inferences, setInferences] = useState<string[]>([]);
   const [source, setSource] = useState<Source | null>(null);
   const [targets, setTargets] = useState<{ role?: TargetHint; company?: TargetHint }>({});
-  const [confirmReset, setConfirmReset] = useState(false);
   const { busy, error, setError, run } = useOperation();
   const heading = useRef<HTMLHeadingElement>(null);
   const update = <K extends keyof Candidate>(key: K, value: Candidate[K]) => setCandidate(previous => ({ ...previous, [key]: value }));
@@ -109,21 +108,6 @@ export default function ProfileFlow({ data, save, next }: { data: Workspace; sav
             })}>Remove</button>}
         </div>;
       })}
-    </section>
-    <section className="learning-panel settings-summary">
-      <h2>{data.synthetic ? "Reset synthetic workspace" : "Delete your workspace data"}</h2>
-      <p>{data.synthetic ? "Start the study scenario again. Your personal workspace is separate." :
-        "Remove your profile, documents, activities, transcripts and observations from this workspace."}</p>
-      {confirmReset ? <div className="learning-actions">
-        <button className="learn-button danger" disabled={!!busy} onClick={() => void run("Clearing this workspace…", async () => {
-          const reset = await learning<Workspace>("", "DELETE");
-          save(reset); setCandidate(reset.candidate); setFiles(reset.documents); setClaims(reset.claims);
-          setConfirmReset(false); setEditing(true); changeStep(0);
-        })}>Confirm {data.synthetic ? "reset" : "deletion"}</button>
-        <button className="learn-button secondary" onClick={() => setConfirmReset(false)}>Cancel</button>
-      </div> : <button className="learn-button secondary" onClick={() => setConfirmReset(true)}>
-        {data.synthetic ? "Reset demo" : "Delete workspace data"}
-      </button>}
     </section>
     <Status busy={busy} error={error} />
   </>;

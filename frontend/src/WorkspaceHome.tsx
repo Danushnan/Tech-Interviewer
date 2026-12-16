@@ -1,6 +1,6 @@
-import { useState } from "react";
-import { ArrowRight, BookOpen, CalendarDays, ClipboardList, Clock3, MessageSquare, Target } from "lucide-react";
-import { displayDate } from "./learningApi";
+import { useRef, useState } from "react";
+import { ArrowRight, BookOpen, CalendarDays, ClipboardList, Clock3, MessageSquare, RotateCcw, Target } from "lucide-react";
+import { displayDate, learning } from "./learningApi";
 import { EmptyState, Intro, Meter, Status, useOperation } from "./LearningUI";
 import { TaskRow } from "./PlanFlow";
 import type { Bank, Page, Save, Start, Task, Workspace } from "./learningTypes";
@@ -10,6 +10,10 @@ type HomeProps = {
 };
 
 export function Dashboard({ data, save, navigate, openTask, openInterview }: HomeProps) {
+  const [confirmReset, setConfirmReset] = useState(false);
+  const [resetComplete, setResetComplete] = useState(false);
+  const resetButton = useRef<HTMLButtonElement>(null);
+  const { busy, error, setError, run } = useOperation();
   const today = data.tasks.filter(task => task.date === data.today);
   const current = today.find(task => !task.completed);
   const diagnostic = data.interviews.find(item => item.mode === "diagnostic" && item.status === "completed");
@@ -24,10 +28,42 @@ export function Dashboard({ data, save, navigate, openTask, openInterview }: Hom
     diagnostic ? "Review diagnostic" : "Continue to assessment" : current ? "Continue today’s prep" : "Start a practice interview";
   const countdown = !data.confirmed ? "Set your target" : days < 0 ? "Window ended" : days === 0 ?
     data.candidate.interview_date ? "Interview today" : "Period ends today" : `${days} ${days === 1 ? "day" : "days"} left`;
+
+  function closeReset() {
+    setConfirmReset(false);
+    resetButton.current?.focus();
+  }
+
   return <>
     <Intro title={data.confirmed ? `Welcome, ${data.candidate.name.trim().split(/\s+/)[0]}` : "Interview preparation"}
       description={data.confirmed ? "Pick up where you left off and focus on what will help next." : "Create a plan around your experience, interview target and available time."}
-      action={<span className="date-chip"><CalendarDays size={17} />{displayDate(data.today, true)}</span>} />
+      action={<div className="learning-actions">
+        <span className="date-chip"><CalendarDays size={17} />{displayDate(data.today, true)}</span>
+        <button ref={resetButton} className="learn-button danger" aria-expanded={confirmReset}
+          aria-controls="dashboard-reset" onClick={() => {
+            if (busy) return;
+            setError("");
+            setResetComplete(false);
+            setConfirmReset(!confirmReset);
+          }}><RotateCcw aria-hidden="true" size={16} />Reset workspace</button>
+      </div>} />
+    <section id="dashboard-reset" className="learning-panel dashboard-reset" aria-labelledby="dashboard-reset-title" hidden={!confirmReset}>
+      <h2 id="dashboard-reset-title">Reset {data.synthetic ? "the demo" : "your personal workspace"}?</h2>
+      <p>{data.synthetic ? "This clears your progress and restores the demo’s starting profile and documents." :
+        "This permanently removes your profile, documents, preparation plan and interview history from this workspace."}</p>
+      <div className="learning-actions">
+        <button className="learn-button danger" disabled={!!busy} onClick={() => void run("Resetting this workspace…", async () => {
+          save(await learning<Workspace>("", "DELETE"));
+          setResetComplete(true);
+          closeReset();
+        })}>Confirm reset</button>
+        <button className="learn-button secondary" disabled={!!busy} onClick={closeReset}>Cancel</button>
+      </div>
+      <Status busy={busy} error={error} />
+    </section>
+    <div role="status" className={resetComplete ? "info-line dashboard-reset-result" : "sr-only"}>
+      {resetComplete && "Workspace reset. You can now set up another interview."}
+    </div>
     <section className="dashboard-target">
       <div><span className="target-label"><Target size={16} />{data.confirmed ? "Your interview target" : "Get started"}</span>
         <h2>{data.confirmed ? data.candidate.role : "Prepare for your next tech interview"}</h2>

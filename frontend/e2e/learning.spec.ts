@@ -49,6 +49,31 @@ async function capture(page: Page, path: string) {
   await page.screenshot({ path, fullPage: true, animations: "disabled" });
 }
 
+test("dashboard reset requires confirmation and clears the saved workspace", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await profile(page);
+  await page.getByRole("button", { name: "Review extracted profile" }).click();
+  await page.getByRole("button", { name: "Confirm profile" }).click();
+  await expect(page.getByRole("heading", { name: "Initial assessment" })).toBeVisible();
+  await navigate(page, "Dashboard");
+
+  const reset = page.getByRole("button", { name: "Reset workspace" });
+  await expect(reset).toBeInViewport();
+  await expect(page.getByRole("heading", { name: "Welcome, Maya" })).toBeVisible();
+  await reset.click();
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await expect(reset).toBeFocused();
+  await expect(page.getByRole("heading", { name: "Welcome, Maya" })).toBeVisible();
+
+  await reset.click();
+  await page.getByRole("button", { name: "Confirm reset" }).click();
+  await expect(page.getByRole("status")).toHaveText(/Workspace reset/);
+  await expect(page.getByRole("button", { name: "Set up your interview" })).toBeVisible();
+  await noOverflow(page);
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Set up your interview" })).toBeVisible();
+});
+
 test("coursework learning loop persists after browser refresh", async ({ page }, info) => {
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));

@@ -135,6 +135,9 @@ blockquote cite { font-size: .73rem; display: block; margin-top: .2rem; font-sty
 .target-countdown strong { font-size: 1.55rem; letter-spacing: -.05em; }
 .target-countdown small { font-size: .83rem; }
 .date-chip { display: flex; align-items: center; flex: 0 0 auto; gap: .5rem; color: var(--muted); font-size: .875rem; }
+.dashboard-reset { padding: 1rem; border-color: #f0d2d8; }
+.dashboard-reset, .dashboard-reset-result { margin-bottom: 1rem; }
+.dashboard-reset p { margin: .45rem 0 .75rem; color: var(--muted); }
 .dashboard-metrics { display: grid; grid-template-columns: repeat(3, 1fr); gap: .9rem; margin: 1rem 0; }
 .metric { padding: 1rem 1.1rem; display: grid; gap: .38rem; align-content: start; }
 .metric > span { display: flex; align-items: center; gap: .45rem; font-size: .84rem; font-weight: 585; color: var(--muted); }

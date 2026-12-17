@@ -1,6 +1,5 @@
 import re
 import secrets
-
 from fastapi import Cookie, Header, Response
 
 from . import db

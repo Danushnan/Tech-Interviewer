@@ -20,6 +20,7 @@ from .config import get_settings
 from .learning_api import router as learning_router
 from .models import AnswerRequest, Profile, SkillReview, TaskUpdate
 from .planner import adapt_future_tasks, build_plan, new_workspace
+from .provider import configured_providers
 from .transcription import transcribe_file
 from .workspace import workspace
 
@@ -50,7 +51,10 @@ def health():
 
 @app.get('/api/workspace')
 def get_workspace(context=Depends(workspace)):
-    return {**legacy_public(context[1]), 'questions': QUESTIONS, 'provider': get_settings().llm_provider}
+    settings = get_settings()
+    providers = configured_providers(settings, context[1].get('learning'))
+    return {**legacy_public(context[1]), 'questions': QUESTIONS,
+            'provider': providers[0].name if providers else settings.llm_provider}
 
 
 @app.put('/api/profile')
@@ -84,7 +88,7 @@ async def answer(request: AnswerRequest, context=Depends(workspace)):
             raise HTTPException(404, 'Previous answer not found in this workspace.')
         question = {**question, 'title': parent['feedback']['follow_up'], 'previous_answer': parent['answer']}
     try:
-        feedback = await evaluate(question, request.answer, context[1]['profile'])
+        feedback = await evaluate(question, request.answer, context[1]['profile'], context[1])
     except (httpx.HTTPError, ValueError, KeyError, RuntimeError) as exc:
         # Never silently replace failed AI feedback with invented AI output.
         raise HTTPException(503, 'AI coaching is unavailable or returned invalid feedback. Your answer is still in the editor. Try again, or disable AI sharing to use the offline checklist.') from exc
@@ -143,7 +147,7 @@ async def personalised_question(context=Depends(workspace)):
     if len(context[1].get('custom_questions', [])) >= 50:
         raise HTTPException(422, 'You have 50 tailored questions. Practise an existing one or reset the workspace.')
     try:
-        question = {**await generate_question(context[1]['profile']), 'id': 'custom-' + str(uuid4())}
+        question = {**await generate_question(context[1]['profile'], context[1]), 'id': 'custom-' + str(uuid4())}
     except (httpx.HTTPError, ValueError, KeyError, RuntimeError) as exc:
         raise HTTPException(503, 'Tailored questions need a configured AI provider and your text-sharing permission. Check your profile and server settings, then try again.') from exc
     def change(data):

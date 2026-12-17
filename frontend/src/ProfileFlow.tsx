@@ -2,6 +2,7 @@ import { useRef, useState, type FormEvent } from "react";
 import { ArrowLeft, ArrowRight, Check, FileText, Plus, ShieldCheck, Trash2, Upload } from "lucide-react";
 import { learning, request } from "./learningApi";
 import { Intro, Status, useOperation } from "./LearningUI";
+import LLMSettings, { providerNames } from "./LLMSettings";
 import type { Candidate, Claim, DocumentKey, Documents, Save, Source, Workspace } from "./learningTypes";
 
 const documents = {
@@ -24,8 +25,9 @@ export default function ProfileFlow({ data, save, next }: { data: Workspace; sav
   const [inferences, setInferences] = useState<string[]>([]);
   const [source, setSource] = useState<Source | null>(null);
   const [targets, setTargets] = useState<{ role?: TargetHint; company?: TargetHint }>({});
-  const [confirmReset, setConfirmReset] = useState(false);
   const { busy, error, setError, run } = useOperation();
+  const textProviders = providerNames[data.provider] + (data.personal_key_available && data.openrouter_available
+    ? ", with OpenRouter as a fallback" : "");
   const heading = useRef<HTMLHeadingElement>(null);
   const update = <K extends keyof Candidate>(key: K, value: Candidate[K]) => setCandidate(previous => ({ ...previous, [key]: value }));
   const changeStep = (value: number) => {
@@ -95,6 +97,7 @@ export default function ProfileFlow({ data, save, next }: { data: Workspace; sav
       <p>{data.candidate.minutes_per_day} minutes per day · {data.candidate.interview_type}</p>
       <p>External AI text sharing is {data.candidate.consent_ai ? "on" : "off"}.</p>
     </section>
+    {!data.synthetic && <LLMSettings data={data} save={save} />}
     <section className="learning-panel settings-summary">
       <h2>Saved documents</h2>
       <p>Prepwise stores extracted text and file names. Original uploads are discarded after extraction.</p>
@@ -109,21 +112,6 @@ export default function ProfileFlow({ data, save, next }: { data: Workspace; sav
             })}>Remove</button>}
         </div>;
       })}
-    </section>
-    <section className="learning-panel settings-summary">
-      <h2>{data.synthetic ? "Reset synthetic workspace" : "Delete your workspace data"}</h2>
-      <p>{data.synthetic ? "Start the study scenario again. Your personal workspace is separate." :
-        "Remove your profile, documents, activities, transcripts and observations from this workspace."}</p>
-      {confirmReset ? <div className="learning-actions">
-        <button className="learn-button danger" disabled={!!busy} onClick={() => void run("Clearing this workspace…", async () => {
-          const reset = await learning<Workspace>("", "DELETE");
-          save(reset); setCandidate(reset.candidate); setFiles(reset.documents); setClaims(reset.claims);
-          setConfirmReset(false); setEditing(true); changeStep(0);
-        })}>Confirm {data.synthetic ? "reset" : "deletion"}</button>
-        <button className="learn-button secondary" onClick={() => setConfirmReset(false)}>Cancel</button>
-      </div> : <button className="learn-button secondary" onClick={() => setConfirmReset(true)}>
-        {data.synthetic ? "Reset demo" : "Delete workspace data"}
-      </button>}
     </section>
     <Status busy={busy} error={error} />
   </>;
@@ -189,8 +177,8 @@ export default function ProfileFlow({ data, save, next }: { data: Workspace; sav
             {!data.synthetic && <label className="consent-control"><input type="checkbox" checked={candidate.consent_ai} disabled={!data.ai_configured && !candidate.consent_ai}
               onChange={e => update("consent_ai", e.target.checked)} />
               <span><strong>Allow external AI text processing</strong><small>{data.ai_configured ?
-                `When enabled, ${data.provider} receives document text for extraction and relevant profile details, confirmed answers and plan requests during coaching. Audio is processed locally.` :
-                "A provider needs to be configured to enable AI. You can use private practice with local guides or try the synthetic demo."}</small></span>
+                `When enabled, Prepwise sends document text, relevant profile details, confirmed answers and plan requests to ${textProviders}. Audio is processed locally.` :
+                "Add an API key in AI provider settings below to enable external text processing."}</small></span>
             </label>}
           </>}
           {step === 2 && <>
@@ -239,5 +227,6 @@ export default function ProfileFlow({ data, save, next }: { data: Workspace; sav
         </div>
       </form>
     </section>
+    {!data.synthetic && <LLMSettings data={data} save={save} />}
   </div>;
 }

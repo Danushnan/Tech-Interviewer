@@ -1,7 +1,7 @@
 from datetime import date
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 
 from . import db
 from .bank import SKILLS
@@ -60,7 +60,8 @@ from .learning_plan import (
     validate_recommendations,
 )
 from .learning_profile import SELF_QUESTIONS, clean_documents, extract_profile, initial_state, verify_claims
-from .provider import ProviderError, read_context, structured
+from .llm_credentials import LLMKeyUpdate, credential_cipher
+from .provider import ProviderError, configured_providers, read_context, server_provider, structured
 from .transcription import valid_receipt
 from .workspace import workspace
 
@@ -77,6 +78,9 @@ def state_context(context=Depends(workspace)):
 
 
 def public(state):
+    settings = get_settings()
+    providers = configured_providers(settings, state) if not state['synthetic'] else []
+    server = server_provider(settings)
     observations = {item['id']: item for item in state['observations']}
     return {
         'version': state['version'],
@@ -113,10 +117,13 @@ def public(state):
         'days_left': days_left(state),
         'deadline': deadline(state).isoformat(),
         'today': date.today().isoformat(),
-        'provider': get_settings().llm_provider,
-        'ai_configured': get_settings().llm_provider != 'demo'
-        and bool(get_settings().llm_api_key and get_settings().llm_model),
-        'voice_enabled': get_settings().enable_whisper,
+        'provider': providers[0].name if providers else 'demo',
+        'ai_configured': bool(providers),
+        'personal_provider': (state.get('llm_key') or {}).get('provider'),
+        'personal_key_available': bool(providers and providers[0].personal),
+        'openrouter_available': bool(server and server.name == 'openrouter'),
+        'key_storage_enabled': bool(settings.llm_credentials_secret or settings.llm_api_key),
+        'voice_enabled': settings.enable_whisper,
     }
 
 
@@ -196,15 +203,15 @@ def queue_proposal(state, message, operations, bank, origin, session_id=None):
     return proposal
 
 
-def get_mode(candidate, synthetic):
+def get_mode(candidate, state):
     try:
-        return read_context(candidate, synthetic)
+        return read_context(candidate, state['synthetic'], state)
     except ProviderError as exc:
         raise HTTPException(503, str(exc)) from exc
 
 
 def session_mode(session, state):
-    if session['source'] == 'ai' and get_mode(state['candidate'], state['synthetic']) != 'ai':
+    if session['source'] == 'ai' and get_mode(state['candidate'], state) != 'ai':
         raise HTTPException(
             409,
             'External text sharing is off. You can keep this transcript and finish with a private checklist.',
@@ -215,6 +222,37 @@ def session_mode(session, state):
 @router.get('')
 def get_learning(context=Depends(state_context)):
     return public(context[1])
+
+
+@router.put('/settings/llm-key')
+async def save_llm_key(request: Request, context=Depends(state_context)):
+    if context[1]['synthetic']:
+        raise HTTPException(403, 'API keys are available in personal workspaces.')
+    try:
+        update = LLMKeyUpdate.model_validate(await request.json())
+    except ValueError:
+        # The default request validation response can include the rejected input.
+        raise HTTPException(422, 'Choose OpenAI or Claude and enter a valid API key.') from None
+    cipher = credential_cipher(get_settings())
+    if cipher is None:
+        raise HTTPException(503, 'This server has not enabled API key storage.')
+    token = cipher.encrypt(update.api_key.encode()).decode()
+
+    def apply(state, _):
+        state['llm_key'] = {'provider': update.provider, 'token': token}
+
+    return public(mutate(context, apply))
+
+
+@router.delete('/settings/llm-key')
+def remove_llm_key(context=Depends(state_context)):
+    if context[1]['synthetic']:
+        raise HTTPException(403, 'API keys are available in personal workspaces.')
+
+    def apply(state, _):
+        state.pop('llm_key', None)
+
+    return public(mutate(context, apply))
 
 
 @router.get('/bank')
@@ -228,9 +266,10 @@ def bank(context=Depends(state_context)):
 
 @router.post('/profile/extract')
 async def extract(request: ExtractionRequest, context=Depends(state_context)):
-    mode = get_mode(request.candidate.model_dump(), context[1]['synthetic'])
+    state = context[1]
+    mode = get_mode(request.candidate.model_dump(), state)
     try:
-        result = await extract_profile(request.candidate, request.documents, mode)
+        result = await extract_profile(request.candidate, request.documents, mode, state=state)
     except ProviderError:
         mode = 'private'
         result = await extract_profile(request.candidate, request.documents, mode)
@@ -352,7 +391,7 @@ async def start_interview(start: StartInterview, context=Depends(state_context))
         )
         if done and (done['report']['scored_questions'] or done['source'] == 'private'):
             return {'workspace': public(state), 'session': public_session(done)}
-    mode = get_mode(state['candidate'], state['synthetic'])
+    mode = get_mode(state['candidate'], state)
     options = question_options(state, bank, start.mode, start.skill_ids, start.question_id)
     if not options:
         raise HTTPException(422, 'There are no questions for that selection. Choose a different topic.')
@@ -578,14 +617,14 @@ async def generate_plan(regenerate: bool = False, context=Depends(state_context)
             422, 'Your preparation window has ended. Update the interview date or preparation period.'
         )
     bank = db.read_questions()
-    mode = get_mode(state['candidate'], state['synthetic'])
+    mode = get_mode(state['candidate'], state)
 
     def validate(result):
         validate_recommendations(result, state, bank)
 
     try:
         if mode == 'ai':
-            result = await structured('tasks', TaskRecommendations, plan_context(state, bank), validate)
+            result = await structured('tasks', TaskRecommendations, plan_context(state, bank), validate, state=state)
             drafts = result.tasks
         else:
             drafts = local_recommendations(state, bank)
@@ -745,7 +784,7 @@ async def assistant(command: PlanCommand, context=Depends(state_context)):
     check_profile(state)
     if not state['generated']:
         raise HTTPException(409, 'Generate your plan before using the plan assistant.')
-    mode = get_mode(state['candidate'], state['synthetic'])
+    mode = get_mode(state['candidate'], state)
     bank = db.read_questions()
     try:
         if mode == 'ai':
@@ -758,6 +797,7 @@ async def assistant(command: PlanCommand, context=Depends(state_context)):
                     'tasks': state['tasks'][:35],
                 },
                 lambda result: propose_changes(state, result.operations, bank),
+                state=state,
             )
             message, operations = result.message, result.operations
         else:
@@ -863,7 +903,7 @@ async def save_activity(task_id: str, request: ActivityDraft, context=Depends(st
         raise HTTPException(422, 'Complete the activity fields before reviewing or marking it done.')
     suggestions = []
     if request.review:
-        mode = get_mode(state['candidate'], state['synthetic'])
+        mode = get_mode(state['candidate'], state)
         if mode == 'ai':
             try:
                 result = await structured(
@@ -877,6 +917,7 @@ async def save_activity(task_id: str, request: ActivityDraft, context=Depends(st
                         if task['question_id']
                         else None,
                     },
+                    state=state,
                 )
                 suggestions = result.suggestions
             except ProviderError as exc:

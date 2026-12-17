@@ -116,6 +116,7 @@ async def choose_questions(state, options, mode, provider, count):
             ],
         },
         validate,
+        state=state,
     )
     return [
         {**allowed[item.id], 'title': item.wording or allowed[item.id]['title']} for item in result.questions
@@ -180,6 +181,7 @@ async def follow_up(session, answer, state):
             'competency': question['expected'],
             'primary_remaining': len(session['questions']) - session['position'] - 1,
         },
+        state=state,
     )
     return result.question
 
@@ -343,6 +345,7 @@ async def review_interview(state, session):
             ],
         },
         lambda result: validate_review(result, answered),
+        state=state,
     )
 
 
